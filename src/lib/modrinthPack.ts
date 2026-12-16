@@ -284,7 +284,7 @@ export async function buildMrpack(
     files: [],
     dependencies: {
       minecraft: pack.target.gameVersion,
-      [pack.target.loader]: loaderVersion,
+      [loaderDependencyName[pack.target.loader] ?? pack.target.loader]: loaderVersion,
     },
   };
 

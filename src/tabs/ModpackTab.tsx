@@ -26,7 +26,7 @@ export function ModpackTab({ target, mods, setMods }: ModpackTabProps) {
       saveBlob(result.blob, result.filename);
       const added = result.resolvedPack.mods.length - mods.length;
       setSuccess(
-        `Exported ${result.filename}. ${result.resolvedPack.mods.length} mods were included and SHA-512 verified.` +
+        `Exported ${result.filename}. ${result.resolvedPack.mods.length} mods were listed and SHA-512 verified.` +
         (added > 0 ? ` Added ${added} required dependenc${added === 1 ? 'y' : 'ies'} automatically.` : ''),
       );
     } catch (err) {

@@ -16,7 +16,13 @@ interface RawVersion {
   dependencies: RawDependency[];
   files: { url: string; filename: string; primary: boolean; hashes: { sha512?: string } }[];
 }
-interface RawProject { id: string; title: string; icon_url: string | null; }
+interface RawProject {
+  id: string;
+  title: string;
+  icon_url: string | null;
+  client_side?: 'required' | 'optional' | 'unsupported' | 'unknown';
+  server_side?: 'required' | 'optional' | 'unsupported' | 'unknown';
+}
 
 function normalizeVersion(raw: RawVersion): ModrinthVersion {
   const file = raw.files.find((item) => item.primary) ?? raw.files[0];
@@ -143,17 +149,22 @@ function bytesToHex(bytes: ArrayBuffer): string {
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function downloadAndVerify(mod: PackMod): Promise<Uint8Array> {
+async function downloadAndVerify(mod: PackMod): Promise<{ sha1: string; sha512: string; fileSize: number }> {
   const response = await fetch(mod.version.downloadUrl);
   if (!response.ok) throw new Error(`Download failed for ${mod.title}: HTTP ${response.status}`);
-  const data = new Uint8Array(await response.arrayBuffer());
-  const digest = await crypto.subtle.digest('SHA-512', data);
-  const actual = bytesToHex(digest);
+  const data = await response.arrayBuffer();
+  const [sha1Digest, sha512Digest] = await Promise.all([
+    crypto.subtle.digest('SHA-1', data),
+    crypto.subtle.digest('SHA-512', data),
+  ]);
+  const sha1 = bytesToHex(sha1Digest);
+  const sha512 = bytesToHex(sha512Digest);
   const expected = mod.version.sha512.toLowerCase();
   if (!/^[0-9a-f]{128}$/.test(expected)) throw new Error(`Modrinth returned an invalid SHA-512 hash for ${mod.title}`);
-  if (actual !== expected) throw new Error(`SHA-512 verification failed for ${mod.title}. The file was not added to the pack.`);
-  return data;
+  if (sha512 !== expected) throw new Error(`SHA-512 verification failed for ${mod.title}. The file was not added to the pack.`);
+  return { sha1, sha512, fileSize: data.byteLength };
 }
+
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -283,7 +294,7 @@ export interface ExportProgress {
 
 export interface ExportedPack { blob: Blob; filename: string; resolvedPack: Pack; }
 
-/** Builds an offline-friendly Modrinth .mrpack with verified JARs in overrides/mods. */
+/** Builds a standard Modrinth .mrpack with verified download metadata for each mod. */
 export async function buildMrpack(
   pack: Pack,
   onProgress?: (progress: ExportProgress) => void,
@@ -295,22 +306,39 @@ export async function buildMrpack(
   const resolvedPack = await resolvePackDependencies(pack);
   onProgress?.({ stage: 'downloading', completed: 0, total: resolvedPack.mods.length, message: 'Downloading and verifying mod files…' });
 
-  const downloaded: ZipEntry[] = [];
+  const files: {
+    path: string;
+    hashes: { sha1: string; sha512: string };
+    env: { client: 'required' | 'optional' | 'unsupported'; server: 'required' | 'optional' | 'unsupported' };
+    downloads: string[];
+    fileSize: number;
+  }[] = [];
   const usedFilenames = new Set<string>();
   for (let index = 0; index < resolvedPack.mods.length; index += 1) {
     const mod = resolvedPack.mods[index];
-    const data = await downloadAndVerify(mod);
+    const [verified, details] = await Promise.all([
+      downloadAndVerify(mod),
+      projectDetails(mod.projectId),
+    ]);
     const baseFilename = safeFilename(mod.version.filename);
     const filename = usedFilenames.has(baseFilename.toLowerCase())
       ? `${baseFilename.replace(/\.jar$/i, '')}-${mod.projectId}.jar`
       : baseFilename;
     usedFilenames.add(filename.toLowerCase());
-    downloaded.push({ name: `overrides/mods/${filename}`, data });
+    const side = (value: RawProject['client_side']): 'required' | 'optional' | 'unsupported' =>
+      value === 'optional' || value === 'unsupported' ? value : 'required';
+    files.push({
+      path: `mods/${filename}`,
+      hashes: { sha1: verified.sha1, sha512: verified.sha512 },
+      env: { client: side(details.client_side), server: side(details.server_side) },
+      downloads: [mod.version.downloadUrl],
+      fileSize: verified.fileSize,
+    });
     onProgress?.({
       stage: 'downloading',
       completed: index + 1,
       total: resolvedPack.mods.length,
-      message: `Verified ${mod.title} (${index + 1}/${resolvedPack.mods.length})`,
+      message: `Downloaded and verified ${mod.title} (${index + 1}/${resolvedPack.mods.length})`,
     });
   }
 
@@ -327,7 +355,7 @@ export async function buildMrpack(
     versionId: `AI-Modpack-${pack.target.gameVersion}-${pack.target.loader}`,
     name: `AI Modpack ${pack.target.gameVersion} (${pack.target.loader})`,
     summary: `Generated with AI Minecraft Modpack Studio. Includes ${resolvedPack.mods.length} verified mods.`,
-    files: [],
+    files,
     dependencies: {
       minecraft: pack.target.gameVersion,
       [loaderDependencyName[pack.target.loader] ?? pack.target.loader]: loaderVersion,
@@ -336,7 +364,7 @@ export async function buildMrpack(
 
   onProgress?.({ stage: 'packaging', completed: 0, total: 1, message: 'Creating Modrinth .mrpack archive…' });
   const manifestBytes = new TextEncoder().encode(JSON.stringify(manifest, null, 2));
-  const blob = makeZip([{ name: 'modrinth.index.json', data: manifestBytes }, ...downloaded]);
+  const blob = makeZip([{ name: 'modrinth.index.json', data: manifestBytes }]);
   const filename = `AI-Modpack-${pack.target.gameVersion}-${pack.target.loader}.mrpack`;
   onProgress?.({ stage: 'packaging', completed: 1, total: 1, message: 'Modpack archive is ready' });
   return { blob, filename, resolvedPack };

@@ -183,3 +183,22 @@ export async function fetchModLoaders(): Promise<string[]> {
   const data = await modrinthFetch<{ name: string; supported_project_types: string[] }[]>('/tag/loader');
   return data.filter((l) => l.supported_project_types.includes('mod')).map((l) => l.name);
 }
+
+
+/** Lists the Minecraft-version/loader combinations that have published project versions. */
+export async function getProjectVersionTargets(projectId: string): Promise<{ gameVersion: string; loader: string }[]> {
+  const data = await modrinthFetch<{ game_versions: string[]; loaders: string[] }[]>(
+    `/project/${encodeURIComponent(projectId)}/version`,
+  );
+  const targets = new Map<string, { gameVersion: string; loader: string }>();
+  for (const version of data) {
+    for (const gameVersion of version.game_versions) {
+      for (const loader of version.loaders) {
+        targets.set(`${gameVersion}|${loader}`, { gameVersion, loader });
+      }
+    }
+  }
+  return Array.from(targets.values()).sort((a, b) =>
+    b.gameVersion.localeCompare(a.gameVersion, undefined, { numeric: true }) || a.loader.localeCompare(b.loader),
+  );
+}

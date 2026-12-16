@@ -1,0 +1,308 @@
+import type { Pack, PackMod, AddModCandidate } from './modpack';
+import type { ModrinthVersion, ModrinthVersionDependency } from './modrinthApi';
+
+interface RawDependency {
+  version_id: string | null;
+  project_id: string | null;
+  dependency_type: 'required' | 'optional' | 'incompatible' | 'embedded';
+}
+interface RawVersion {
+  id: string;
+  project_id: string;
+  name: string;
+  version_number: string;
+  game_versions: string[];
+  loaders: string[];
+  dependencies: RawDependency[];
+  files: { url: string; filename: string; primary: boolean; hashes: { sha512?: string } }[];
+}
+interface RawProject { id: string; title: string; icon_url: string | null; }
+
+function normalizeVersion(raw: RawVersion): ModrinthVersion {
+  const file = raw.files.find((item) => item.primary) ?? raw.files[0];
+  return {
+    id: raw.id,
+    projectId: raw.project_id,
+    name: raw.name,
+    versionNumber: raw.version_number,
+    gameVersions: raw.game_versions,
+    loaders: raw.loaders,
+    dependencies: raw.dependencies.map((dependency): ModrinthVersionDependency => ({
+      versionId: dependency.version_id,
+      projectId: dependency.project_id,
+      dependencyType: dependency.dependency_type,
+    })),
+    downloadUrl: file?.url ?? '',
+    filename: file?.filename ?? '',
+    sha512: file?.hashes.sha512 ?? '',
+  };
+}
+
+async function api<T>(path: string): Promise<T> {
+  const response = await fetch(`https://api.modrinth.com/v2${path}`);
+  if (!response.ok) throw new Error(`Modrinth API error ${response.status} for ${path}`);
+  return response.json() as Promise<T>;
+}
+
+async function versionById(id: string): Promise<ModrinthVersion> {
+  return normalizeVersion(await api<RawVersion>(`/version/${encodeURIComponent(id)}`));
+}
+
+async function compatibleVersion(projectId: string, gameVersion: string, loader: string): Promise<ModrinthVersion> {
+  const params = new URLSearchParams({
+    loaders: JSON.stringify([loader]),
+    game_versions: JSON.stringify([gameVersion]),
+  });
+  const versions = await api<RawVersion[]>(`/project/${encodeURIComponent(projectId)}/version?${params}`);
+  if (!versions.length) throw new Error(`Required dependency ${projectId} has no compatible ${loader} version for Minecraft ${gameVersion}`);
+  return normalizeVersion(versions[0]);
+}
+
+async function projectDetails(projectId: string): Promise<RawProject> {
+  return api<RawProject>(`/project/${encodeURIComponent(projectId)}`);
+}
+
+function assertCompatible(version: ModrinthVersion, gameVersion: string, loader: string, title: string): void {
+  if (!version.gameVersions.includes(gameVersion)) {
+    throw new Error(`${title} (${version.versionNumber}) does not support Minecraft ${gameVersion}`);
+  }
+  if (!version.loaders.includes(loader)) {
+    throw new Error(`${title} does not support loader ${loader}`);
+  }
+  if (!version.downloadUrl || !version.filename || !version.sha512) {
+    throw new Error(`${title} is missing a download URL, filename, or SHA-512 hash on Modrinth`);
+  }
+}
+
+function checkConflicts(mods: PackMod[]): void {
+  for (let i = 0; i < mods.length; i += 1) {
+    const current = mods[i];
+    const incompatible = new Set(
+      current.version.dependencies
+        .filter((dependency) => dependency.dependencyType === 'incompatible' && dependency.projectId)
+        .map((dependency) => dependency.projectId as string),
+    );
+    const conflict = mods.find((other, index) =>
+      index !== i && (incompatible.has(other.projectId) ||
+        other.version.dependencies.some((dependency) =>
+          dependency.dependencyType === 'incompatible' && dependency.projectId === current.projectId)),
+    );
+    if (conflict) throw new Error(`${current.title} conflicts with ${conflict.title}`);
+  }
+}
+
+/** Recursively adds every required Modrinth dependency and rejects incompatibilities. */
+export async function resolvePackDependencies(pack: Pack): Promise<Pack> {
+  const resolved = new Map<string, PackMod>(pack.mods.map((mod) => [mod.projectId, mod]));
+  const visiting = new Set<string>();
+
+  async function visit(mod: PackMod): Promise<void> {
+    if (visiting.has(mod.projectId)) return;
+    visiting.add(mod.projectId);
+    assertCompatible(mod.version, pack.target.gameVersion, pack.target.loader, mod.title);
+
+    for (const dependency of mod.version.dependencies.filter((item) => item.dependencyType === 'required')) {
+      let version: ModrinthVersion;
+      if (dependency.versionId) {
+        version = await versionById(dependency.versionId);
+      } else if (dependency.projectId) {
+        version = await compatibleVersion(dependency.projectId, pack.target.gameVersion, pack.target.loader);
+      } else {
+        throw new Error(`A required dependency of ${mod.title} has no project or version ID`);
+      }
+
+      const projectId = dependency.projectId ?? version.projectId;
+      const existing = resolved.get(projectId);
+      if (existing) {
+        if (dependency.versionId && existing.version.id !== dependency.versionId) {
+          throw new Error(`${existing.title} is already in the pack, but ${mod.title} requires a different version`);
+        }
+        continue;
+      }
+
+      const details = await projectDetails(projectId);
+      const dependencyMod: PackMod = {
+        projectId,
+        title: details.title,
+        iconUrl: details.icon_url,
+        version,
+      };
+      assertCompatible(version, pack.target.gameVersion, pack.target.loader, details.title);
+      resolved.set(projectId, dependencyMod);
+      await visit(dependencyMod);
+    }
+  }
+
+  for (const mod of pack.mods) await visit(mod);
+  const result: Pack = { ...pack, mods: Array.from(resolved.values()) };
+  checkConflicts(result.mods);
+  return result;
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  if (!/^[0-9a-f]{128}$/i.test(hex)) throw new Error('Modrinth returned an invalid SHA-512 hash');
+  return Uint8Array.from(hex.match(/.{2}/g) ?? [], (byte) => Number.parseInt(byte, 16));
+}
+
+function bytesToHex(bytes: ArrayBuffer): string {
+  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function downloadAndVerify(mod: PackMod): Promise<Uint8Array> {
+  const response = await fetch(mod.version.downloadUrl);
+  if (!response.ok) throw new Error(`Download failed for ${mod.title}: HTTP ${response.status}`);
+  const data = new Uint8Array(await response.arrayBuffer());
+  const digest = await crypto.subtle.digest('SHA-512', data);
+  const actual = bytesToHex(digest);
+  const expected = bytesToHex(hexToBytes(mod.version.sha512).buffer);
+  if (actual !== expected) throw new Error(`SHA-512 verification failed for ${mod.title}. The file was not added to the pack.`);
+  return data;
+}
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let value = n;
+    for (let bit = 0; bit < 8; bit += 1) value = (value & 1) ? (0xedb88320 ^ (value >>> 1)) : (value >>> 1);
+    table[n] = value >>> 0;
+  }
+  return table;
+})();
+
+function crc32(data: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const byte of data) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+interface ZipEntry { name: string; data: Uint8Array; }
+function makeZip(entries: ZipEntry[]): Blob {
+  const encoder = new TextEncoder();
+  const localParts: Uint8Array[] = [];
+  const centralParts: Uint8Array[] = [];
+  let offset = 0;
+  const viewOf = (bytes: Uint8Array) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+  for (const entry of entries) {
+    const name = encoder.encode(entry.name);
+    const checksum = crc32(entry.data);
+    const local = new Uint8Array(30 + name.length);
+    const lv = viewOf(local);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, 0, true);
+    lv.setUint32(14, checksum, true);
+    lv.setUint32(18, entry.data.length, true);
+    lv.setUint32(22, entry.data.length, true);
+    lv.setUint16(26, name.length, true);
+    local.set(name, 30);
+    localParts.push(local, entry.data);
+
+    const central = new Uint8Array(46 + name.length);
+    const cv = viewOf(central);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint32(16, checksum, true);
+    cv.setUint32(20, entry.data.length, true);
+    cv.setUint32(24, entry.data.length, true);
+    cv.setUint16(28, name.length, true);
+    cv.setUint32(42, offset, true);
+    central.set(name, 46);
+    centralParts.push(central);
+    offset += local.length + entry.data.length;
+  }
+
+  const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0);
+  const end = new Uint8Array(22);
+  const ev = viewOf(end);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+  return new Blob([...localParts, ...centralParts, end], { type: 'application/zip' });
+}
+
+async function getLoaderVersion(loader: string): Promise<string> {
+  const versions = await api<{ version: string; stable?: boolean }[]>(`/tag/loader/${encodeURIComponent(loader)}`);
+  const selected = versions.find((item) => item.stable) ?? versions[0];
+  if (!selected?.version) throw new Error(`Could not determine a compatible ${loader} loader version`);
+  return selected.version;
+}
+
+function safeFilename(filename: string): string {
+  const cleaned = filename.replace(/[\\/:*?"<>|]/g, '_').replace(/^\.+/, '');
+  if (!cleaned || cleaned === '.jar') throw new Error('A mod has an invalid filename');
+  return cleaned;
+}
+
+export interface ExportProgress {
+  stage: 'resolving' | 'downloading' | 'packaging';
+  completed: number;
+  total: number;
+  message: string;
+}
+
+export interface ExportedPack { blob: Blob; filename: string; resolvedPack: Pack; }
+
+/** Builds an offline-friendly Modrinth .mrpack with verified JARs in overrides/mods. */
+export async function buildMrpack(
+  pack: Pack,
+  onProgress?: (progress: ExportProgress) => void,
+): Promise<ExportedPack> {
+  if (!pack.target.gameVersion || !pack.target.loader) throw new Error('Choose a Minecraft version and loader first');
+  if (pack.mods.length === 0) throw new Error('Add at least one mod before exporting');
+
+  onProgress?.({ stage: 'resolving', completed: 0, total: 1, message: 'Resolving required dependencies…' });
+  const resolvedPack = await resolvePackDependencies(pack);
+  onProgress?.({ stage: 'downloading', completed: 0, total: resolvedPack.mods.length, message: 'Downloading and verifying mod files…' });
+
+  const downloaded: ZipEntry[] = [];
+  for (let index = 0; index < resolvedPack.mods.length; index += 1) {
+    const mod = resolvedPack.mods[index];
+    const data = await downloadAndVerify(mod);
+    downloaded.push({ name: `overrides/mods/${safeFilename(mod.version.filename)}`, data });
+    onProgress?.({
+      stage: 'downloading',
+      completed: index + 1,
+      total: resolvedPack.mods.length,
+      message: `Verified ${mod.title} (${index + 1}/${resolvedPack.mods.length})`,
+    });
+  }
+
+  const loaderVersion = await getLoaderVersion(pack.target.loader);
+  const manifest = {
+    formatVersion: 1,
+    game: 'minecraft',
+    versionId: `AI-Modpack-${pack.target.gameVersion}-${pack.target.loader}`,
+    name: `AI Modpack ${pack.target.gameVersion} (${pack.target.loader})`,
+    summary: `Generated with AI Minecraft Modpack Studio. Includes ${resolvedPack.mods.length} verified mods.`,
+    files: [],
+    dependencies: {
+      minecraft: pack.target.gameVersion,
+      [pack.target.loader]: loaderVersion,
+    },
+  };
+
+  onProgress?.({ stage: 'packaging', completed: 0, total: 1, message: 'Creating Modrinth .mrpack archive…' });
+  const manifestBytes = new TextEncoder().encode(JSON.stringify(manifest, null, 2));
+  const blob = makeZip([{ name: 'modrinth.index.json', data: manifestBytes }, ...downloaded]);
+  const filename = `AI-Modpack-${pack.target.gameVersion}-${pack.target.loader}.mrpack`;
+  onProgress?.({ stage: 'packaging', completed: 1, total: 1, message: 'Modpack archive is ready' });
+  return { blob, filename, resolvedPack };
+}
+
+export function saveBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}

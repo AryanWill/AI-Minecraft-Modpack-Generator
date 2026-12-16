@@ -181,11 +181,24 @@ export function buildTrailmarkQuestFiles(blueprint: AiPackBlueprint): { path: st
   const chapterFiles = blueprint.chapters.map((chapter, chapterIndex) => {
     const seen = new Set<string>();
     const quests = chapter.quests.map((quest, questIndex) => {
-      const id = safeId(quest.id, `quest_${questIndex + 1}`);
+      const baseId = safeId(quest.id, `quest_${questIndex + 1}`);
+      const id = seen.has(baseId) ? `${baseId}_${questIndex + 1}` : baseId;
       seen.add(id);
       const tasks = quest.tasks.map((task, taskIndex) => {
         const count = task.count ?? 1;
-        const target = task.target || 'minecraft:oak_log';
+        const defaults: Record<QuestTask['type'], string> = {
+          item: '#minecraft:logs',
+          craft: 'minecraft:crafting_table',
+          mine: 'minecraft:stone',
+          place: 'minecraft:torch',
+          kill: 'minecraft:zombie',
+          biome: 'minecraft:plains',
+          structure: 'minecraft:village_plains',
+          dimension: 'minecraft:overworld',
+          checkmark: '',
+        };
+        const candidateTarget = task.target || defaults[task.type];
+        const target = /^#?[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(candidateTarget) ? candidateTarget : defaults[task.type];
         switch (task.type) {
           case 'item': return { id: `task_${taskIndex + 1}`, type: 'item', item: target, count };
           case 'craft': return { id: `task_${taskIndex + 1}`, type: 'craft', item: target };
@@ -201,7 +214,7 @@ export function buildTrailmarkQuestFiles(blueprint: AiPackBlueprint): { path: st
       const rewards: Record<string, unknown>[] = [];
       if (quest.rewardXp > 0) rewards.push({ type: 'xp', points: quest.rewardXp });
       if (quest.rewardItem) rewards.push({ type: 'item', item: quest.rewardItem, count: quest.rewardCount ?? 1 });
-      const dependencies = (quest.dependsOn ?? []).filter((dep) => seen.has(dep));
+      const dependencies = (quest.dependsOn ?? []).filter((dep) => dep !== id && seen.has(dep));
       return {
         id,
         title: quest.title,

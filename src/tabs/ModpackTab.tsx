@@ -1,14 +1,15 @@
 import { useState, type Dispatch, type SetStateAction } from 'react';
-import { buildMrpack, saveBlob, type ExportProgress } from '../lib/modrinthPack';
+import { buildMrpack, saveBlob, type ExportProgress, type PackOverride } from '../lib/modrinthPack';
 import type { PackMod, PackTarget } from '../lib/modpack';
 
 interface ModpackTabProps {
   target: PackTarget;
   mods: PackMod[];
   setMods: Dispatch<SetStateAction<PackMod[]>>;
+  questFiles: PackOverride[];
 }
 
-export function ModpackTab({ target, mods, setMods }: ModpackTabProps) {
+export function ModpackTab({ target, mods, setMods, questFiles }: ModpackTabProps) {
   const targetReady = target.gameVersion !== '' && target.loader !== '';
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
@@ -21,12 +22,13 @@ export function ModpackTab({ target, mods, setMods }: ModpackTabProps) {
     setSuccess(null);
     setProgress({ stage: 'resolving', completed: 0, total: 1, message: 'Starting pack validation…' });
     try {
-      const result = await buildMrpack({ target, mods }, setProgress);
+      const result = await buildMrpack({ target, mods }, setProgress, questFiles);
       setMods(result.resolvedPack.mods);
       saveBlob(result.blob, result.filename);
       const added = result.resolvedPack.mods.length - mods.length;
       setSuccess(
         `Exported ${result.filename}. ${result.resolvedPack.mods.length} mods were listed and SHA-512 verified.` +
+        (questFiles.length > 0 ? ` Included ${questFiles.length} AI-generated Trailmark quest/config files.` : '') +
         (added > 0 ? ` Added ${added} required dependenc${added === 1 ? 'y' : 'ies'} automatically.` : ''),
       );
     } catch (err) {
@@ -51,6 +53,7 @@ export function ModpackTab({ target, mods, setMods }: ModpackTabProps) {
         ) : (
           <p className="status">No target chosen yet — pick one in Mod Search.</p>
         )}
+        {questFiles.length > 0 && <p className="status success">AI quest book ready: {questFiles.length} files will be included in the export.</p>}
         <p className="status">
           Export downloads every selected mod, resolves required dependencies recursively, checks incompatibilities,
           verifies each file against Modrinth SHA-512 metadata, and packages the JARs into an offline-friendly Modrinth pack.

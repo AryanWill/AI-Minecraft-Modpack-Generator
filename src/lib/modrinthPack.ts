@@ -321,10 +321,13 @@ export interface ExportProgress {
 
 export interface ExportedPack { blob: Blob; filename: string; resolvedPack: Pack; }
 
+export interface PackOverride { path: string; content: string; }
+
 /** Builds a standard Modrinth .mrpack with verified download metadata for each mod. */
 export async function buildMrpack(
   pack: Pack,
   onProgress?: (progress: ExportProgress) => void,
+  overrides: PackOverride[] = [],
 ): Promise<ExportedPack> {
   if (!pack.target.gameVersion || !pack.target.loader) throw new Error('Choose a Minecraft version and loader first');
   if (pack.mods.length === 0) throw new Error('Add at least one mod before exporting');
@@ -376,6 +379,18 @@ export async function buildMrpack(
     forge: 'forge',
     neoforge: 'neoforge',
   };
+  const safeOverrides = overrides.map((file) => {
+    if (!file.path.startsWith('overrides/') || file.path.includes('..') || file.path.startsWith('/') || file.path.includes('\\')) {
+      throw new Error(`Unsafe pack override path: ${file.path}`);
+    }
+    return { name: file.path, data: new TextEncoder().encode(file.content) };
+  });
+  const overridePaths = new Set<string>();
+  for (const file of safeOverrides) {
+    if (overridePaths.has(file.name)) throw new Error(`Duplicate pack override: ${file.name}`);
+    overridePaths.add(file.name);
+  }
+
   const manifest = {
     formatVersion: 1,
     game: 'minecraft',
@@ -383,6 +398,7 @@ export async function buildMrpack(
     name: `AI Modpack ${pack.target.gameVersion} (${pack.target.loader})`,
     summary: `Generated with AI Minecraft Modpack Studio. Includes ${resolvedPack.mods.length} verified mods.`,
     files,
+    ...(safeOverrides.length > 0 ? { overrides: 'overrides' } : {}),
     dependencies: {
       minecraft: pack.target.gameVersion,
       [loaderDependencyName[pack.target.loader] ?? pack.target.loader]: loaderVersion,
@@ -391,7 +407,7 @@ export async function buildMrpack(
 
   onProgress?.({ stage: 'packaging', completed: 0, total: 1, message: 'Creating Modrinth .mrpack archive…' });
   const manifestBytes = new TextEncoder().encode(JSON.stringify(manifest, null, 2));
-  const blob = makeZip([{ name: 'modrinth.index.json', data: manifestBytes }]);
+  const blob = makeZip([{ name: 'modrinth.index.json', data: manifestBytes }, ...safeOverrides]);
   const filename = `AI-Modpack-${pack.target.gameVersion}-${pack.target.loader}.mrpack`;
   onProgress?.({ stage: 'packaging', completed: 1, total: 1, message: 'Modpack archive is ready' });
   return { blob, filename, resolvedPack };

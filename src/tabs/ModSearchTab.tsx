@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type FormEvent, type SetStateAction } from 'react';
-import { fetchModLoaders, getCompatibleVersions, getProjectTitles, searchMods, type ModrinthSearchHit } from '../lib/modrinthApi';
+import { fetchModLoaders, getCompatibleVersions, searchMods, type ModrinthSearchHit } from '../lib/modrinthApi';
 import { fetchModrinthVersions } from '../lib/modrinthVersions';
 import { addModToPack, type PackMod, type PackTarget } from '../lib/modpack';
 import { runAiModSearch } from '../lib/aiModSearch';
@@ -286,13 +286,10 @@ export function ModSearchTab({ target, setTarget, mods, setMods }: ModSearchTabP
         return;
       }
       setMods(result.pack.mods);
-      let suffix = '';
-      if (result.requiredDependencies.length > 0) {
-        const titles = await getProjectTitles(result.requiredDependencies);
-        const names = result.requiredDependencies.map((id) => titles[id] ?? id);
-        suffix = ` (also requires: ${names.join(', ')} — add manually)`;
-      }
-      setRowStatus((prev) => ({ ...prev, [hit.projectId]: { ok: true, message: `Added${suffix}` } }));
+      const dependencyNote = result.requiredDependencies.length > 0
+        ? ` · ${result.requiredDependencies.length} required dependenc${result.requiredDependencies.length === 1 ? 'y' : 'ies'} will be resolved automatically during export`
+        : '';
+      setRowStatus((prev) => ({ ...prev, [hit.projectId]: { ok: true, message: `Added${dependencyNote}` } }));
     } catch (err) {
       setRowStatus((prev) => ({
         ...prev,

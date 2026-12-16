@@ -223,11 +223,49 @@ function makeZip(entries: ZipEntry[]): Blob {
   return new Blob([...localParts, ...centralParts, end], { type: 'application/zip' });
 }
 
-async function getLoaderVersion(loader: string): Promise<string> {
-  const versions = await api<{ version: string; stable?: boolean }[]>(`/tag/loader/${encodeURIComponent(loader)}`);
-  const selected = versions.find((item) => item.stable) ?? versions[0];
-  if (!selected?.version) throw new Error(`Could not determine a compatible ${loader} loader version`);
-  return selected.version;
+async function getLoaderVersion(loader: string, gameVersion: string): Promise<string> {
+  if (loader === 'fabric' || loader === 'quilt') {
+    const base = loader === 'fabric' ? 'https://meta.fabricmc.net/v2' : 'https://meta.quiltmc.org/v3';
+    const response = await fetch(`${base}/versions/loader/${encodeURIComponent(gameVersion)}`);
+    if (!response.ok) throw new Error(`Could not load ${loader} versions for Minecraft ${gameVersion}`);
+    const versions = await response.json() as { loader?: { version?: string; stable?: boolean } }[];
+    const selected = versions.find((item) => item.loader?.stable) ?? versions[0];
+    if (!selected?.loader?.version) throw new Error(`No compatible ${loader} loader version exists for Minecraft ${gameVersion}`);
+    return selected.loader.version;
+  }
+
+  if (loader === 'forge') {
+    const response = await fetch('https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json');
+    if (!response.ok) throw new Error('Could not load Forge version metadata');
+    const data = await response.json() as { promos?: Record<string, string> };
+    const forgeVersion = data.promos?.[`${gameVersion}-recommended`] ?? data.promos?.[`${gameVersion}-latest`];
+    if (!forgeVersion) throw new Error(`No recommended Forge version is published for Minecraft ${gameVersion}`);
+    return forgeVersion;
+  }
+
+  if (loader === 'neoforge') {
+    const response = await fetch('https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml');
+    if (!response.ok) throw new Error('Could not load NeoForge version metadata');
+    const xml = await response.text();
+    const match = gameVersion.match(/^1\.(\d+)\.(\d+)$/);
+    if (!match) throw new Error(`Could not map Minecraft ${gameVersion} to a NeoForge release line`);
+    const prefix = `${match[1]}.${match[2]}.`;
+    const candidates = Array.from(xml.matchAll(/<version>([^<]+)<\\/version>/g), (item) => item[1])
+      .filter((version): version is string => Boolean(version) && version.startsWith(prefix) && !/(alpha|beta|rc)/i.test(version));
+    candidates.sort((a, b) => {
+      const left = a.split('.').map(Number);
+      const right = b.split('.').map(Number);
+      for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+        const difference = (right[index] ?? 0) - (left[index] ?? 0);
+        if (difference !== 0) return difference;
+      }
+      return 0;
+    });
+    if (!candidates[0]) throw new Error(`No NeoForge version was found for Minecraft ${gameVersion}`);
+    return candidates[0];
+  }
+
+  throw new Error(`Export for loader "${loader}" is not supported yet`);
 }
 
 function safeFilename(filename: string): string {
@@ -276,7 +314,7 @@ export async function buildMrpack(
     });
   }
 
-  const loaderVersion = await getLoaderVersion(pack.target.loader);
+  const loaderVersion = await getLoaderVersion(pack.target.loader, pack.target.gameVersion);
   const loaderDependencyName: Record<string, string> = {
     fabric: 'fabric-loader',
     quilt: 'quilt-loader',

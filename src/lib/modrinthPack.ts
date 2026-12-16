@@ -118,6 +118,9 @@ export async function resolvePackDependencies(pack: Pack): Promise<Pack> {
       }
 
       const projectId = dependency.projectId ?? version.projectId;
+      if (version.projectId !== projectId) {
+        throw new Error(`Modrinth returned a mismatched version for required dependency ${projectId}`);
+      }
       const existing = resolved.get(projectId);
       if (existing) {
         if (dependency.versionId && existing.version.id !== dependency.versionId) {
@@ -199,6 +202,7 @@ function makeZip(entries: ZipEntry[]): Blob {
     lv.setUint16(4, 20, true);
     lv.setUint16(6, 0x0800, true);
     lv.setUint16(8, 0, true);
+    lv.setUint16(12, 0x0021, true);
     lv.setUint32(14, checksum, true);
     lv.setUint32(18, entry.data.length, true);
     lv.setUint32(22, entry.data.length, true);
@@ -213,6 +217,7 @@ function makeZip(entries: ZipEntry[]): Blob {
     cv.setUint16(6, 20, true);
     cv.setUint16(8, 0x0800, true);
     cv.setUint16(10, 0, true);
+    cv.setUint16(14, 0x0021, true);
     cv.setUint32(16, checksum, true);
     cv.setUint32(20, entry.data.length, true);
     cv.setUint32(24, entry.data.length, true);

@@ -1,6 +1,7 @@
 import { useState, type Dispatch, type SetStateAction } from 'react';
 import type { PackMod, PackTarget } from '../lib/modpack';
 import { buildTrailmarkQuestFiles, createPackBlueprint, searchAndSelectMods, type AiPackBlueprint } from '../lib/aiStudio';
+import { getProjectVersionTargets } from '../lib/modrinthApi';
 
 interface Props {
   target: PackTarget;
@@ -18,6 +19,7 @@ export function AiStudioTab({ target, setTarget, setMods, setQuestFiles }: Props
   const [stage, setStage] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [questTargets, setQuestTargets] = useState<{ gameVersion: string; loader: string }[]>([]);
 
   async function generate() {
     if (!prompt.trim() || !target.gameVersion || !target.loader) return;
@@ -26,6 +28,7 @@ export function AiStudioTab({ target, setTarget, setMods, setQuestFiles }: Props
     setNotice('');
     setBlueprint(null);
     setQuestFiles([]);
+    setQuestTargets([]);
     try {
       setStage('Designing the modpack and quest progression with your local AI…');
       const design = await createPackBlueprint(prompt, target);
@@ -41,7 +44,9 @@ export function AiStudioTab({ target, setTarget, setMods, setQuestFiles }: Props
         setNotice(`Some requests could not be fulfilled for this exact target: ${result.skipped.join('; ')}. The rest of the pack was prepared.`);
       }
       if (!result.mods.some((mod) => mod.projectId === 'vuUW6QpR')) {
-        setNotice((current) => `${current ? current + ' ' : ''}No compatible Trailmark build exists for this Minecraft version and loader, so native in-game quest files cannot be installed yet. Choose a target supported by Trailmark and generate again.`);
+        const supportedTargets = await getProjectVersionTargets('vuUW6QpR');
+        setQuestTargets(supportedTargets.slice(0, 24));
+        setNotice((current) => `${current ? current + ' ' : ''}No compatible Trailmark build exists for this Minecraft version and loader, so native in-game quest files cannot be installed yet. Pick one of the supported targets below and regenerate.`);
       } else {
         setQuestFiles(buildTrailmarkQuestFiles(design));
       }
@@ -85,6 +90,23 @@ export function AiStudioTab({ target, setTarget, setMods, setQuestFiles }: Props
         </div>
         {error && <p className="status error" role="alert">{error}</p>}
         {notice && <p className="status success" role="status">{notice}</p>}
+        {questTargets.length > 0 && (
+          <div className="quest-target-picker">
+            <strong>Targets with a published Trailmark quest-book build</strong>
+            <div>{questTargets.map((option) => (
+              <button key={`${option.gameVersion}-${option.loader}`} type="button" disabled={loading} onClick={() => {
+                setTarget({ gameVersion: option.gameVersion, loader: option.loader });
+                setMods([]);
+                setQuestFiles([]);
+                setBlueprint(null);
+                setNotice(`Target changed to Minecraft ${option.gameVersion} · ${option.loader}. Generate again to rebuild every mod for this target.`);
+                setQuestTargets([]);
+              }}>
+                Minecraft {option.gameVersion} · {option.loader}
+              </button>
+            ))}</div>
+          </div>
+        )}
       </section>
 
       {blueprint && (
@@ -110,7 +132,7 @@ export function AiStudioTab({ target, setTarget, setMods, setQuestFiles }: Props
                 <ol>{chapter.quests.map((quest) => <li key={quest.id}><strong>{quest.title}</strong><span> — {quest.description}</span></li>)}</ol>
               </div>
             ))}
-            {<p className="status success">{'Native quest files '}{'will be included in the .mrpack export if Trailmark is compatible with this target.'}</p>}
+            {<p className="status success">Native quest files will be included in the .mrpack export when Trailmark is compatible with this target.</p>}
           </section>
         </>
       )}

@@ -24,7 +24,7 @@ function App() {
   return (
     <div className="app">
       <header className="app-header">
-        <h1>Minecraft Mod Launcher</h1>
+        <h1>AI Minecraft Modpack Studio</h1>
       </header>
       <nav className="tab-bar">
         {TABS.map((tab) => (

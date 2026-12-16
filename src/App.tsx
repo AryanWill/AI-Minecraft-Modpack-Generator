@@ -2,12 +2,14 @@ import { useState } from 'react';
 import { VersionResolverTab } from './tabs/VersionResolverTab';
 import { ModSearchTab } from './tabs/ModSearchTab';
 import { ModpackTab } from './tabs/ModpackTab';
+import { AiStudioTab } from './tabs/AiStudioTab';
 import type { PackMod, PackTarget } from './lib/modpack';
 import './App.css';
 
-type TabId = 'version-resolver' | 'mod-search' | 'modpack';
+type TabId = 'ai-studio' | 'version-resolver' | 'mod-search' | 'modpack';
 
 const TABS: { id: TabId; label: string }[] = [
+  { id: 'ai-studio', label: 'AI Studio' },
   { id: 'version-resolver', label: 'Version Resolver' },
   { id: 'mod-search', label: 'Mod Search' },
   { id: 'modpack', label: 'Modpack' },
@@ -17,6 +19,7 @@ function App() {
   const [active, setActive] = useState<TabId>('mod-search');
   const [target, setTarget] = useState<PackTarget>({ gameVersion: '', loader: '' });
   const [mods, setMods] = useState<PackMod[]>([]);
+  const [questFiles, setQuestFiles] = useState<{ path: string; content: string }[]>([]);
 
   return (
     <div className="app">
@@ -32,9 +35,10 @@ function App() {
         ))}
       </nav>
       <main className="tab-content">
+        {active === 'ai-studio' && <AiStudioTab target={target} setTarget={setTarget} setMods={setMods} setQuestFiles={setQuestFiles} />}
         {active === 'version-resolver' && <VersionResolverTab />}
         {active === 'mod-search' && <ModSearchTab target={target} setTarget={setTarget} mods={mods} setMods={setMods} />}
-        {active === 'modpack' && <ModpackTab target={target} mods={mods} setMods={setMods} />}
+        {active === 'modpack' && <ModpackTab target={target} mods={mods} setMods={setMods} questFiles={questFiles} />}
       </main>
     </div>
   );

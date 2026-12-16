@@ -237,34 +237,72 @@ export function buildTrailmarkQuestFiles(blueprint: AiPackBlueprint): { path: st
 }
 
 export async function searchAndSelectMods(blueprint: AiPackBlueprint, target: PackTarget, onProgress: (message: string) => void): Promise<StudioResult> {
-  const selected = new Map<string, PackMod>();
+  const groups: { query: string; candidates: { hit: ModrinthSearchHit; version: Awaited<ReturnType<typeof getCompatibleVersions>>[number] }[] }[] = [];
   const skipped: string[] = [];
   for (const query of blueprint.modSearchQueries) {
     onProgress(`Searching Modrinth for: ${query}`);
     const page = await searchMods(query, target.loader, 0, 20);
     const candidates = page.hits
+      .filter((hit) => hit.versions.includes(target.gameVersion))
       .filter((hit) => !blueprint.excludedMods.some((excluded) => `${hit.title} ${hit.description}`.toLowerCase().includes(excluded.toLowerCase())))
       .sort((a, b) => b.downloads - a.downloads);
-    let chosen: { hit: ModrinthSearchHit; version: Awaited<ReturnType<typeof getCompatibleVersions>>[number] } | undefined;
-    for (const hit of candidates.slice(0, 8)) {
+    const compatible: { hit: ModrinthSearchHit; version: Awaited<ReturnType<typeof getCompatibleVersions>>[number] }[] = [];
+    for (const hit of candidates.slice(0, 6)) {
       const versions = await getCompatibleVersions(hit.projectId, target.gameVersion, target.loader);
-      if (versions.length) {
-        chosen = { hit, version: versions[0] };
-        break;
-      }
+      if (versions.length) compatible.push({ hit, version: versions[0] });
     }
-    if (!chosen) {
-      skipped.push(query);
-      continue;
+    if (compatible.length === 0) skipped.push(query);
+    else groups.push({ query, candidates: compatible });
+  }
+
+  // Let the model choose only from real, version-verified Modrinth results.
+  // It cannot invent a project ID: every selection is checked against this list.
+  const allCandidates = groups.flatMap((group) => group.candidates.map(({ hit }) => ({
+    query: group.query,
+    projectId: hit.projectId,
+    title: hit.title,
+    description: hit.description.slice(0, 220),
+    downloads: hit.downloads,
+    categories: hit.categories.slice(0, 8),
+  })));
+  let aiSelections: { query: string; projectId: string }[] = [];
+  if (allCandidates.length > 0) {
+    onProgress('Having the AI choose among verified compatible Modrinth projects…');
+    try {
+      const selection = await generateJson([
+        'You are selecting mods for a Minecraft modpack.',
+        `Target: Minecraft ${target.gameVersion}, ${target.loader}.`,
+        'For each search theme, choose the single best matching mod from the supplied candidate list. Prefer feature match and quality over raw download count. Do not choose duplicates. Never invent project IDs.',
+        'Return JSON only: {"selections":[{"query":"exact search theme","projectId":"one supplied project ID","reason":"short reason"}]}.',
+        'Candidate list:',
+        JSON.stringify(allCandidates),
+      ].join('\n\n')) as { selections?: { query?: string; projectId?: string }[] };
+      aiSelections = Array.isArray(selection?.selections)
+        ? selection.selections.filter((item): item is { query: string; projectId: string } =>
+            typeof item.query === 'string' && typeof item.projectId === 'string' &&
+            allCandidates.some((candidate) => candidate.query === item.query && candidate.projectId === item.projectId),
+          )
+        : [];
+    } catch {
+      // Keep generation resilient: use deterministic popularity ranking if
+      // the second AI pass fails, while still reporting only verified mods.
+      aiSelections = [];
     }
-    if (!selected.has(chosen.hit.projectId)) {
-      selected.set(chosen.hit.projectId, {
-        projectId: chosen.hit.projectId,
-        title: chosen.hit.title,
-        iconUrl: chosen.hit.iconUrl,
-        version: chosen.version,
-      });
-    }
+  }
+
+  const selected = new Map<string, PackMod>();
+  for (const group of groups) {
+    const requested = aiSelections.find((selection) => selection.query === group.query);
+    const chosen = (requested
+      ? group.candidates.find((candidate) => candidate.hit.projectId === requested.projectId)
+      : undefined) ?? group.candidates[0];
+    if (!chosen || selected.has(chosen.hit.projectId)) continue;
+    selected.set(chosen.hit.projectId, {
+      projectId: chosen.hit.projectId,
+      title: chosen.hit.title,
+      iconUrl: chosen.hit.iconUrl,
+      version: chosen.version,
+    });
   }
 
   onProgress('Checking for a compatible quest-book mod…');

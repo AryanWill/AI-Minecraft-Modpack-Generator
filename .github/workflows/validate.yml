@@ -24,5 +24,7 @@ jobs:
         run: npm ci
       - name: Run tests
         run: npm test
+      - name: Lint
+        run: npm run lint
       - name: Build production app
         run: npm run build

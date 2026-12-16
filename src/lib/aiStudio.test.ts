@@ -56,9 +56,23 @@ describe('buildTrailmarkQuestFiles', () => {
     expect(chapter.quests[1].dependencies).toEqual(['gather_wood']);
   });
 
-  it('uses safe checkmark tasks for narrative objectives', () => {
-    const files = buildTrailmarkQuestFiles(blueprint);
+  it('exports narrative objectives as Trailmark checkmark tasks', () => {
+    const narrativeBlueprint: AiPackBlueprint = {
+      ...blueprint,
+      chapters: [{
+        ...blueprint.chapters[0],
+        quests: [{
+          ...blueprint.chapters[0].quests[0],
+          tasks: [{ type: 'checkmark', title: 'Defeat the dungeon guardian' }],
+        }],
+      }],
+    };
+    const files = buildTrailmarkQuestFiles(narrativeBlueprint);
     const chapter = JSON.parse(files[1].content);
-    expect(chapter.quests[0].tasks[0].type).toBe('item');
+    expect(chapter.quests[0].tasks[0]).toEqual({
+      id: 'task_1',
+      type: 'checkmark',
+      title: 'Defeat the dungeon guardian',
+    });
   });
 });

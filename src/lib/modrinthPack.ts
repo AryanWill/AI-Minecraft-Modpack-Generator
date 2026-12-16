@@ -250,7 +250,7 @@ async function getLoaderVersion(loader: string, gameVersion: string): Promise<st
     const match = gameVersion.match(/^1\.(\d+)\.(\d+)$/);
     if (!match) throw new Error(`Could not map Minecraft ${gameVersion} to a NeoForge release line`);
     const prefix = `${match[1]}.${match[2]}.`;
-    const candidates = Array.from(xml.matchAll(/<version>([^<]+)<\\/version>/g), (item) => item[1])
+    const candidates = Array.from(xml.matchAll(/<version>([^<]+)<\/version>/g), (item) => item[1])
       .filter((version): version is string => Boolean(version) && version.startsWith(prefix) && !/(alpha|beta|rc)/i.test(version));
     candidates.sort((a, b) => {
       const left = a.split('.').map(Number);

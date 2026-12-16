@@ -54,14 +54,36 @@ async function versionById(id: string): Promise<ModrinthVersion> {
   return normalizeVersion(await api<RawVersion>(`/version/${encodeURIComponent(id)}`));
 }
 
-async function compatibleVersion(projectId: string, gameVersion: string, loader: string): Promise<ModrinthVersion> {
+async function compatibleVersion(
+  projectId: string,
+  gameVersion: string,
+  loader: string,
+  requiredBy: string,
+): Promise<ModrinthVersion> {
   const params = new URLSearchParams({
     loaders: JSON.stringify([loader]),
     game_versions: JSON.stringify([gameVersion]),
   });
   const versions = await api<RawVersion[]>(`/project/${encodeURIComponent(projectId)}/version?${params}`);
-  if (!versions.length) throw new Error(`Required dependency ${projectId} has no compatible ${loader} version for Minecraft ${gameVersion}`);
-  return normalizeVersion(versions[0]);
+  if (versions.length > 0) return normalizeVersion(versions[0]);
+
+  // Fetch releases for this Minecraft version without a loader filter so the
+  // error can explain whether the dependency exists for another loader.
+  const gameVersionParams = new URLSearchParams({
+    game_versions: JSON.stringify([gameVersion]),
+  });
+  const alternatives = await api<RawVersion[]>(
+    `/project/${encodeURIComponent(projectId)}/version?${gameVersionParams}`,
+  );
+  const availableLoaders = Array.from(new Set(alternatives.flatMap((version) => version.loaders))).sort();
+  const details = await projectDetails(projectId);
+  const loaderHint = availableLoaders.length > 0
+    ? ` Available loader(s) for Minecraft ${gameVersion}: ${availableLoaders.join(', ')}.`
+    : ` Modrinth lists no releases for Minecraft ${gameVersion}.`;
+
+  throw new Error(
+    `Required dependency "${details.title}" (${projectId}), required by "${requiredBy}", has no ${loader} version for Minecraft ${gameVersion}.${loaderHint} Remove or replace "${requiredBy}", or choose a pack loader supported by both mods.`,
+  );
 }
 
 async function projectDetails(projectId: string): Promise<RawProject> {
@@ -112,7 +134,7 @@ export async function resolvePackDependencies(pack: Pack): Promise<Pack> {
       if (dependency.versionId) {
         version = await versionById(dependency.versionId);
       } else if (dependency.projectId) {
-        version = await compatibleVersion(dependency.projectId, pack.target.gameVersion, pack.target.loader);
+        version = await compatibleVersion(dependency.projectId, pack.target.gameVersion, pack.target.loader, mod.title);
       } else {
         throw new Error(`A required dependency of ${mod.title} has no project or version ID`);
       }

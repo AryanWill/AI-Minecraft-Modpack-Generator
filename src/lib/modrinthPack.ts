@@ -1,4 +1,4 @@
-import type { Pack, PackMod, AddModCandidate } from './modpack';
+import type { Pack, PackMod } from './modpack';
 import type { ModrinthVersion, ModrinthVersionDependency } from './modrinthApi';
 
 interface RawDependency {
@@ -139,11 +139,6 @@ export async function resolvePackDependencies(pack: Pack): Promise<Pack> {
   return result;
 }
 
-function hexToBytes(hex: string): Uint8Array {
-  if (!/^[0-9a-f]{128}$/i.test(hex)) throw new Error('Modrinth returned an invalid SHA-512 hash');
-  return Uint8Array.from(hex.match(/.{2}/g) ?? [], (byte) => Number.parseInt(byte, 16));
-}
-
 function bytesToHex(bytes: ArrayBuffer): string {
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
@@ -154,7 +149,8 @@ async function downloadAndVerify(mod: PackMod): Promise<Uint8Array> {
   const data = new Uint8Array(await response.arrayBuffer());
   const digest = await crypto.subtle.digest('SHA-512', data);
   const actual = bytesToHex(digest);
-  const expected = bytesToHex(hexToBytes(mod.version.sha512).buffer);
+  const expected = mod.version.sha512.toLowerCase();
+  if (!/^[0-9a-f]{128}$/.test(expected)) throw new Error(`Modrinth returned an invalid SHA-512 hash for ${mod.title}`);
   if (actual !== expected) throw new Error(`SHA-512 verification failed for ${mod.title}. The file was not added to the pack.`);
   return data;
 }
@@ -262,10 +258,16 @@ export async function buildMrpack(
   onProgress?.({ stage: 'downloading', completed: 0, total: resolvedPack.mods.length, message: 'Downloading and verifying mod files…' });
 
   const downloaded: ZipEntry[] = [];
+  const usedFilenames = new Set<string>();
   for (let index = 0; index < resolvedPack.mods.length; index += 1) {
     const mod = resolvedPack.mods[index];
     const data = await downloadAndVerify(mod);
-    downloaded.push({ name: `overrides/mods/${safeFilename(mod.version.filename)}`, data });
+    const baseFilename = safeFilename(mod.version.filename);
+    const filename = usedFilenames.has(baseFilename.toLowerCase())
+      ? `${baseFilename.replace(/\.jar$/i, '')}-${mod.projectId}.jar`
+      : baseFilename;
+    usedFilenames.add(filename.toLowerCase());
+    downloaded.push({ name: `overrides/mods/${filename}`, data });
     onProgress?.({
       stage: 'downloading',
       completed: index + 1,
@@ -275,6 +277,12 @@ export async function buildMrpack(
   }
 
   const loaderVersion = await getLoaderVersion(pack.target.loader);
+  const loaderDependencyName: Record<string, string> = {
+    fabric: 'fabric-loader',
+    quilt: 'quilt-loader',
+    forge: 'forge',
+    neoforge: 'neoforge',
+  };
   const manifest = {
     formatVersion: 1,
     game: 'minecraft',

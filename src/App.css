@@ -168,3 +168,60 @@
   background: var(--type-color);
   display: inline-block;
 }
+
+
+.eyebrow {
+  margin: 0 0 0.35rem;
+  color: #8da8ff;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+.studio-heading, .studio-actions, .studio-target, .studio-columns {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.studio-heading h2 { margin: 0; font-size: 1.35rem; color: #fff; }
+.studio-chip {
+  flex-shrink: 0;
+  border: 1px solid #414b68;
+  border-radius: 999px;
+  padding: 0.35rem 0.7rem;
+  color: #b8c7ff;
+  font-size: 0.75rem;
+}
+.studio-target { justify-content: flex-start; margin: 1rem 0; }
+.studio-target label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  color: rgba(255,255,255,.7);
+  font-size: .8rem;
+  min-width: 180px;
+}
+.studio-target input, .studio-target select, .studio-prompt {
+  border: 1px solid #424242;
+  border-radius: 7px;
+  background: #151515;
+  color: #fff;
+  padding: .7rem;
+  font: inherit;
+}
+.studio-prompt-label { display: block; margin: .9rem 0 .4rem; color: #fff; font-weight: 600; }
+.studio-prompt { width: 100%; box-sizing: border-box; resize: vertical; line-height: 1.55; }
+.studio-actions { align-items: center; justify-content: flex-start; margin-top: .8rem; flex-wrap: wrap; }
+.studio-actions button { background: #536dfe; color: white; }
+.studio-pills { display: flex; flex-wrap: wrap; gap: .45rem; list-style: none; padding: 0; }
+.studio-pills li { border: 1px solid #414141; background: #252525; border-radius: 999px; padding: .35rem .65rem; font-size: .82rem; }
+.studio-columns > div { flex: 1; min-width: 0; }
+.studio-columns h3, .ai-studio h3 { color: rgba(255,255,255,.85); font-size: .95rem; margin: 1rem 0 .4rem; }
+.studio-columns ul, .quest-chapter ol { color: rgba(255,255,255,.72); font-size: .86rem; padding-left: 1.25rem; }
+.quest-chapter { border-top: 1px solid #343434; padding: .5rem 0 .8rem; }
+.quest-chapter h3 { margin-bottom: .2rem; }
+.quest-chapter ol li { margin: .45rem 0; line-height: 1.5; }
+@media (max-width: 700px) {
+  .studio-heading, .studio-columns { flex-direction: column; }
+  .studio-target { flex-wrap: wrap; }
+}

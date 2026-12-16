@@ -225,3 +225,8 @@
   .studio-heading, .studio-columns { flex-direction: column; }
   .studio-target { flex-wrap: wrap; }
 }
+
+.quest-target-picker { margin-top: .9rem; border-top: 1px solid #383838; padding-top: .8rem; }
+.quest-target-picker strong { display: block; color: rgba(255,255,255,.85); font-size: .85rem; margin-bottom: .55rem; }
+.quest-target-picker > div { display: flex; flex-wrap: wrap; gap: .5rem; }
+.quest-target-picker button { font-size: .8rem; padding: .45rem .65rem; border: 1px solid #47547a; color: #dbe3ff; background: #252c40; }
